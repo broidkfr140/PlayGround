@@ -43,8 +43,8 @@ body.dragging #scene { cursor: grabbing; }
   position: fixed;
   left: 50%;
   top: 50%;
-  width: 15px;
-  height: 15px;
+  width: 18px;
+  height: 18px;
   transform: translate(-50%, -50%);
   pointer-events: none;
   opacity: 0;
@@ -52,22 +52,22 @@ body.dragging #scene { cursor: grabbing; }
   z-index: 20;
 }
 
-body.started #crosshair { opacity: 0.9; }
+body.started #crosshair { opacity: 0.95; }
 
 #crosshair .ch-v,
 #crosshair .ch-h {
   position: absolute;
-  background: rgba(255, 255, 255, 0.96);
+  background: rgba(255, 255, 255, 0.98);
   border-radius: 0.5px;
   box-shadow:
-    0 0 0 0.75px rgba(8, 18, 17, 0.62),
-    0 0 4px rgba(0, 0, 0, 0.55);
+    0 0 0 1px rgba(6, 15, 14, 0.72),
+    0 0 6px rgba(0, 0, 0, 0.55);
 }
 
 #crosshair .ch-v {
   left: 50%;
   top: 0;
-  width: 1.5px;
+  width: 1.75px;
   height: 100%;
   transform: translateX(-50%);
 }
@@ -75,7 +75,7 @@ body.started #crosshair { opacity: 0.9; }
 #crosshair .ch-h {
   top: 50%;
   left: 0;
-  height: 1.5px;
+  height: 1.75px;
   width: 100%;
   transform: translateY(-50%);
 }

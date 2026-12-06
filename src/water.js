@@ -113,6 +113,20 @@ export class PoolWater {
           return fract(p.x * p.y);
         }
 
+        vec3 poolFloorColor(vec2 q, float depth) {
+          vec2 tileUV = q * 5.0;
+          vec2 cell = floor(tileUV);
+          vec2 f = fract(tileUV);
+          float groutMask =
+            smoothstep(0.0, 0.06, f.x) * smoothstep(0.0, 0.06, 1.0 - f.x) *
+            smoothstep(0.0, 0.06, f.y) * smoothstep(0.0, 0.06, 1.0 - f.y);
+          float tileVar = hash21(cell);
+          vec3 tileCol = mix(vec3(0.72, 0.90, 0.85), vec3(0.40, 0.62, 0.60), tileVar * 0.7);
+          tileCol *= mix(0.68, 1.0, groutMask);
+          tileCol *= 0.82 + 0.18 * smoothstep(0.0, 1.6, depth);
+          return tileCol;
+        }
+
         // cheap animated caustic web
         float caustic(vec2 uv, float t) {
           vec2 p = mod(uv * 6.2831853, 6.2831853) - 250.0;
@@ -203,30 +217,26 @@ export class PoolWater {
           refl.b = texture2D(uReflection, ruv + distort - N.xz * 0.0025).b;
 
           // ---- fake refraction / pool tiles --------------------------
-          vec2 refr = p + N.xz * 0.20;
-          vec2 tileUV = refr * 5.0;
-          vec2 cell = floor(tileUV);
-          vec2 f = fract(tileUV);
-          float groutMask =
-            smoothstep(0.0, 0.06, f.x) * smoothstep(0.0, 0.06, 1.0 - f.x) *
-            smoothstep(0.0, 0.06, f.y) * smoothstep(0.0, 0.06, 1.0 - f.y);
-          float tileVar = hash21(cell);
-          vec3 tileCol = mix(vec3(0.72, 0.90, 0.85), vec3(0.40, 0.62, 0.60), tileVar * 0.7);
-          tileCol *= mix(0.64, 1.0, groutMask);
-          // gentle underwater shading gradient
-          tileCol *= 0.80 + 0.20 * smoothstep(0.0, 1.4, depth);
+          vec2 warp = vec2(
+            sin(p.y * 0.82 + uTime * 0.33) * 0.022,
+            cos(p.x * 0.74 - uTime * 0.29) * 0.022
+          );
+          vec2 refr = p + N.xz * (0.18 + depth * 0.34) + warp;
+          vec3 tileA = poolFloorColor(refr, depth);
+          vec3 tileB = poolFloorColor(refr + N.xz * 0.10 + vec2(0.014, -0.011), depth);
+          vec3 tileCol = mix(tileA, tileB, 0.42);
 
-          float ca = min(caustic(p * 2.9, uTime * 0.5), 8.0);
-          float ca2 = min(caustic(p * 1.7 + 8.3, uTime * 0.36 + 1.7), 8.0);
-          vec3 causticCol = vec3(0.62, 0.94, 0.86) * (ca * 0.52 + ca2 * 0.30);
+          float ca = min(caustic(refr * 2.9, uTime * 0.5), 8.0);
+          float ca2 = min(caustic(refr * 1.7 + 8.3, uTime * 0.36 + 1.7), 8.0);
+          vec3 causticCol = vec3(0.62, 0.94, 0.86) * (ca * 0.58 + ca2 * 0.34);
           causticCol *= 0.55 + 1.35 * sunlit;
 
-          float absorb = 1.0 - exp(-depth * 1.55);
-          vec3 shallow = tileCol * vec3(0.82, 1.0, 0.96) + causticCol * (0.22 + 0.25 * groutMask);
-          shallow = mix(shallow, vec3(0.14, 0.40, 0.40), 0.16);
+          float absorb = 1.0 - exp(-depth * 2.15);
+          vec3 shallow = tileCol * vec3(0.82, 1.0, 0.96) + causticCol * 0.34;
+          shallow = mix(shallow, vec3(0.14, 0.40, 0.40), 0.18);
           shallow += vec3(0.12, 0.16, 0.13) * sunlit;
           vec3 deep = mix(vec3(0.012, 0.085, 0.095), vec3(0.03, 0.20, 0.21), clamp(depth * 0.16, 0.0, 1.0));
-          vec3 base = mix(shallow, deep, clamp(absorb * 0.94, 0.0, 0.92));
+          vec3 base = mix(shallow, deep, clamp(absorb * 1.02, 0.0, 0.94));
 
           // wet foam line at pool edges
           float foam = smoothstep(0.13, 0.0, edge) * (0.55 + 0.45 * sin(uTime * 1.3 + p.x * 4.0 + p.y * 3.0));

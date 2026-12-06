@@ -410,7 +410,7 @@ function startGame() {
 startBtn?.addEventListener('click', startGame);
 
 canvas.addEventListener('click', () => {
-  if (!started) return;
+  if (!started || isTouch) return;
   if (document.pointerLockElement !== canvas) requestLock();
 });
 
@@ -481,7 +481,7 @@ if (isTouch) {
     stickId = e.pointerId;
     const rect = stick.getBoundingClientRect();
     stickCenter = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
-    stick.setPointerCapture(e.pointerId);
+    try { stick.setPointerCapture(e.pointerId); } catch { /* synthetic or old pointer */ }
     setStick(e.clientX - stickCenter.x, e.clientY - stickCenter.y);
   });
   stick?.addEventListener('pointermove', (e) => {
