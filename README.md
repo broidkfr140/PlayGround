@@ -40,8 +40,10 @@ Then open `http://localhost:3000`.
 | Mouse | Look (click to capture the pointer) |
 | Drag | Look when pointer lock is unavailable |
 | `Shift` | Run |
-| `Esc` | Release the pointer |
+| `Esc` | Pause / release the pointer |
 | `H` | Hide/show the HUD |
+
+When paused, click **Resume** to capture the pointer and continue.
 
 On touch devices, drag anywhere to look and use the on-screen joystick to move.
 

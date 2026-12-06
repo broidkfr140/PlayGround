@@ -148,9 +148,9 @@ const player = {
 };
 
 const keys = new Set();
-const START_POS = { x: 0, z: 11.4 };
 
 let started = false;
+let paused = false;
 let yaw = 0.015;
 let pitch = -0.035;
 let roll = 0;
@@ -234,7 +234,7 @@ function updatePlayer(dt) {
 
   let ix = 0;
   let iz = 0;
-  if (started) {
+  if (started && !paused) {
     if (keys.has('KeyW') || keys.has('ArrowUp')) iz += 1;
     if (keys.has('KeyS') || keys.has('ArrowDown')) iz -= 1;
     if (keys.has('KeyD') || keys.has('ArrowRight')) ix += 1;
@@ -374,6 +374,21 @@ const loading = document.getElementById('loading');
 const hint = document.getElementById('hint');
 const locationEl = document.getElementById('location');
 const locationName = locationEl?.querySelector('.loc-name');
+const resume = document.getElementById('resume');
+const resumeBtn = document.getElementById('resumeBtn');
+
+function setPaused(value) {
+  paused = Boolean(value);
+  if (resume) resume.hidden = !paused;
+  if (paused) {
+    keys.clear();
+    player.vx = 0;
+    player.vz = 0;
+    player.touching = false;
+    player.touchX = 0;
+    player.touchY = 0;
+  }
+}
 
 function requestLock() {
   if (noLock) {
@@ -397,6 +412,7 @@ function startGame() {
   started = true;
   intro.classList.add('hidden');
   document.body.classList.add('started');
+  setPaused(false);
   if (!isTouch) requestLock();
   audio.start().catch(() => {});
   setTimeout(() => {
@@ -409,8 +425,15 @@ function startGame() {
 
 startBtn?.addEventListener('click', startGame);
 
+resume?.addEventListener('click', (e) => {
+  if (!started) return;
+  e.preventDefault();
+  setPaused(false);
+  if (!isTouch) requestLock();
+});
+
 canvas.addEventListener('click', () => {
-  if (!started || isTouch) return;
+  if (!started || isTouch || paused) return;
   if (document.pointerLockElement !== canvas) requestLock();
 });
 
@@ -419,10 +442,12 @@ document.addEventListener('pointerlockchange', () => {
   if (locked) {
     document.body.classList.add('locked');
     document.body.classList.remove('no-lock');
+    setPaused(false);
   } else if (started) {
     document.body.classList.remove('locked');
     document.body.classList.add('no-lock');
-    if (hint) {
+    setPaused(!noLock && !isTouch);
+    if (!paused && hint) {
       hint.style.opacity = '1';
       setTimeout(() => { hint.style.opacity = '0'; }, 4200);
     }
@@ -432,6 +457,7 @@ document.addEventListener('pointerlockchange', () => {
 document.addEventListener('pointerlockerror', () => {
   document.body.classList.add('no-lock');
   document.body.classList.remove('locked');
+  setPaused(false);
 });
 
 document.addEventListener('mousemove', (e) => {
