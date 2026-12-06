@@ -22,6 +22,17 @@
 A first-person liminal pool complex built with Three.js. Sunlight hangs in the
 air, the water never stops moving, and the halls go on a little too long.
 
+The complex now spans roughly **112 × 74 metres**, with four connected areas:
+
+- **The Grand Pool** — a colonnaded atrium with a 36 × 28 m sunlit basin.
+- **The Long Hall** — a 34 m shallow-water gallery under a strip skylight.
+- **The Deep End** — a 2.2 m basin with submerged steps and a high window wall.
+- **The Mirror Gallery** — a long reflecting pool framed by columns and arches.
+
+Floors run continuously beneath every wall and through every archway, with a
+small stone base trim at each junction, so there are no seams or holes between
+rooms.
+
 ### Play
 
 No build step. Serve the folder with any static file server:
@@ -49,6 +60,7 @@ On touch devices, drag anywhere to look and use the on-screen joystick to move.
 
 ### Technical notes
 
+- Seamless slab-under-wall construction and continuous doorway thresholds.
 - Procedural tile, plaster, sky, water-normal, and sign textures.
 - Real-time planar water reflection with depth absorption, animated caustics,
   interactive ripple rings, sun glitter, and a shore foam line.

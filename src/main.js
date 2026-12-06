@@ -34,11 +34,11 @@ renderer.shadowMap.type = THREE.PCFShadowMap;
 const scene = new THREE.Scene();
 const fogColor = new THREE.Color(0xdfe5d7);
 scene.background = fogColor;
-scene.fog = new THREE.FogExp2(fogColor, 0.0105);
+scene.fog = new THREE.FogExp2(fogColor, 0.0065);
 
-const camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.06, 120);
+const camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.06, 200);
 camera.rotation.order = 'YXZ';
-camera.position.set(0, 1.64, 11.4);
+camera.position.set(0, 1.64, 17.4);
 
 const world = buildWorld(scene, renderer);
 const water = new PoolWater({
@@ -48,8 +48,8 @@ const water = new PoolWater({
   normalMap: world.textures.waterNormal,
   regions: world.waterRegions,
   level: WATER_LEVEL,
-  size: [72, 48],
-  center: [0, -8],
+  size: [132, 104],
+  center: [0, -17],
   sunPatches: world.sunPatches,
 });
 water.setSize(window.innerWidth * renderer.getPixelRatio(), window.innerHeight * renderer.getPixelRatio());
@@ -132,7 +132,7 @@ composer.addPass(grade);
 
 const player = {
   x: 0,
-  z: 11.4,
+  z: 17.4,
   floorY: 0,
   vx: 0,
   vz: 0,
@@ -160,17 +160,18 @@ let frameCount = 0;
 const raycaster = new THREE.Raycaster();
 const DOWN = new THREE.Vector3(0, -1, 0);
 
-function floorAt(x, z) {
+function floorHitAt(x, z) {
   raycaster.near = 0;
-  raycaster.far = 30;
+  raycaster.far = 40;
   const origin = new THREE.Vector3(x, 18, z);
   raycaster.set(origin, DOWN);
   const hits = raycaster.intersectObjects(world.walkables, false);
-  if (hits.length) {
-    // highest walkable surface beneath us
-    return hits[0].point.y;
-  }
-  return 0;
+  return hits.length ? hits[0].point.y : null;
+}
+
+function floorAt(x, z) {
+  const y = floorHitAt(x, z);
+  return y === null ? 0 : y;
 }
 
 function waterDepthAt(x, z) {
@@ -253,7 +254,7 @@ function updatePlayer(dt) {
 
   const sprinting = started && (keys.has('ShiftLeft') || keys.has('ShiftRight') || (player.touching && inputLen > 1.6));
   const depthFactor = 1 - Math.min(0.45, player.depth * 0.36);
-  const speed = (sprinting ? 4.25 : 2.45) * depthFactor;
+  const speed = (sprinting ? 5.5 : 3.05) * depthFactor;
   const desiredX = (forward.x * iz + right.x * ix) * speed;
   const desiredZ = (forward.y * iz + right.y * ix) * speed;
   const accel = 1 - Math.exp(-dt * (player.depth > 0.1 ? 4.8 : 9.5));
@@ -275,8 +276,8 @@ function updatePlayer(dt) {
   }
 
   // clip to overall bounds
-  player.x = Math.max(-18.6, Math.min(29.6, player.x));
-  player.z = Math.max(-27.2, Math.min(12.8, player.z));
+  player.x = Math.max(-56.2, Math.min(56.2, player.x));
+  player.z = Math.max(-54.2, Math.min(20.2, player.z));
 
   const newFloor = floorAt(player.x, player.z);
   player.floorY = newFloor;
@@ -321,7 +322,10 @@ function updatePlayer(dt) {
   // camera body
   const eye = 1.64;
   const wade = Math.min(0.2, player.depth * 0.12);
-  const targetY = player.floorY + eye - wade;
+  let targetY = player.floorY + eye - wade;
+  // In the deep basin, float the head above the waterline instead of
+  // letting the camera sink below the surface.
+  if (player.depth > 0.9) targetY = Math.max(targetY, WATER_LEVEL + 0.52);
   player.camY += (targetY - player.camY) * (1 - Math.exp(-dt * 11));
 
   const bobFreq = player.depth > 0.1 ? 8.2 : 7.0;
@@ -627,6 +631,7 @@ animate();
 // expose a few bits for debugging / screenshot checks
 window.__poolrooms = {
   scene, camera, renderer, world, water, player, composer, bloom, grade, usePost,
+  floorAt, floorHitAt, waterDepthAt, blockedAt,
   start: startGame,
   get yaw() { return yaw; },
   get pitch() { return pitch; },
