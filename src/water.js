@@ -24,10 +24,10 @@ export class PoolWater {
     const depths = regions.map((r) => r.depth ?? 0.6);
     while (depths.length < 4) depths.push(0.0);
 
-    const patchUniform = sunPatches.slice(0, 8).map((r) => new THREE.Vector4(r.minX, r.minZ, r.maxX, r.maxZ));
-    while (patchUniform.length < 8) patchUniform.push(new THREE.Vector4(1, 1, 0, 0));
-    const patchY = sunPatches.slice(0, 8).map((r) => r.y);
-    while (patchY.length < 8) patchY.push(0);
+    const patchUniform = sunPatches.slice(0, 5).map((r) => new THREE.Vector4(r.minX, r.minZ, r.maxX, r.maxZ));
+    while (patchUniform.length < 5) patchUniform.push(new THREE.Vector4(1, 1, 0, 0));
+    const patchY = sunPatches.slice(0, 5).map((r) => r.y);
+    while (patchY.length < 5) patchY.push(0);
 
     this.uniforms = {
       uTime: { value: 0 },
@@ -101,8 +101,8 @@ export class PoolWater {
         uniform vec4 uRipples[8];
         uniform vec4 uWaterRegions[4];
         uniform float uWaterDepths[4];
-        uniform vec4 uSunPatches[8];
-        uniform float uSunPatchY[8];
+        uniform vec4 uSunPatches[5];
+        uniform float uSunPatchY[5];
 
         varying vec3 vWorldPos;
         varying vec4 vReflect;
@@ -162,7 +162,7 @@ export class PoolWater {
           float sunlit = 0.0;
           vec3 L = normalize(uSunDir);
           if (L.y > 0.04) {
-            for (int i = 0; i < 8; i++) {
+            for (int i = 0; i < 5; i++) {
               vec4 r = uSunPatches[i];
               if (r.z > r.x && r.w > r.y) {
                 float t = (uSunPatchY[i] - vWorldPos.y) / L.y;

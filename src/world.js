@@ -3,6 +3,8 @@ import { createTextures } from './textures.js';
 
 export const WATER_LEVEL = -0.26;
 
+const tmpColor = new THREE.Color();
+
 /* ------------------------------------------------------------------ */
 /* Geometry helpers                                                   */
 /* ------------------------------------------------------------------ */
@@ -56,18 +58,6 @@ function archShape(width, height) {
   return shape;
 }
 
-/**
- * A large, deliberately over-built pool complex.
- *
- * Rooms:
- *   - The Grand Pool      (central atrium, x -28..28, z -20..20)
- *   - The Long Hall       (north,         x -9..9,   z -54..-20)
- *   - The Deep End        (east,          x 28..56,  z -16..16)
- *   - The Mirror Gallery  (west,          x -56..-28, z -16..16)
- *
- * Every floor slab runs under its walls, and every doorway has a
- * continuous threshold slab, so there are no seams between wall and floor.
- */
 export function buildWorld(scene, renderer) {
   const tex = createTextures();
   const root = new THREE.Group();
@@ -163,11 +153,6 @@ export function buildWorld(scene, renderer) {
     roughness: 0.6,
     metalness: 0.4,
   });
-  const skirtMat = new THREE.MeshStandardMaterial({
-    color: 0x727b73,
-    roughness: 0.55,
-    metalness: 0.04,
-  });
 
   const add = (mesh) => {
     root.add(mesh);
@@ -187,16 +172,6 @@ export function buildWorld(scene, renderer) {
     return mesh;
   }
 
-  // Floor slab: top at 0 by default, sunk below the walls so the seam can't show.
-  function slab(w, d, x, z, material = floorMat, { top = 0, thick = 0.5, walk = true } = {}) {
-    return box(w, thick, d, x, top - thick, z, material, { cast: false, receive: true, walk });
-  }
-
-  // Wall block whose base is buried in the floor slab underneath it.
-  function wall(w, h, d, x, z, material = wallMat, { rotY = 0, cast = true } = {}) {
-    return box(w, h + 0.3, d, x, -0.3, z, material, { cast, receive: true, rotY });
-  }
-
   function cylinder(radius, height, x, yBottom, z, material, { collide = false, collideRadius = null, walk = false } = {}) {
     const geo = new THREE.CylinderGeometry(radius, radius, height, 24, 1, true);
     scaleCylinderUV(geo, radius, height);
@@ -214,10 +189,75 @@ export function buildWorld(scene, renderer) {
     colliders.push({ minX, maxX, minZ, maxZ });
   }
 
+  function colliderForBox(w, d, x, z) {
+    collider(x - w / 2, x + w / 2, z - d / 2, z + d / 2);
+  }
+
   /* ---------------------------------------------------------------- */
-  /* Shared set pieces                                                 */
+  /* Materials / finishes on the main room                             */
   /* ---------------------------------------------------------------- */
 
+  // Dry floor around the atrium pool
+  const FLOOR_Y = 0;
+  box(34, 0.4, 3.5, 0, -0.4, 11.25, floorMat, { cast: false, walk: true }); // south
+  box(34, 0.4, 3.5, 0, -0.4, -11.25, floorMat, { cast: false, walk: true }); // north
+  box(5.8, 0.4, 19.0, -14.1, -0.4, 0, floorMat, { cast: false, walk: true }); // west
+  box(5.8, 0.4, 19.0, 14.1, -0.4, 0, floorMat, { cast: false, walk: true }); // east
+
+  // Main pool basin
+  const pool = { minX: -11.2, maxX: 11.2, minZ: -9.2, maxZ: 9.2, floorY: -0.72 };
+  box(22.6, 0.3, 18.6, 0, -1.02, 0, poolTileMat, { cast: false, walk: true });
+  box(0.34, 1.02, 18.6, pool.minX - 0.17, -1.02, 0, poolTileMat, { cast: false });
+  box(0.34, 1.02, 18.6, pool.maxX + 0.17, -1.02, 0, poolTileMat, { cast: false });
+  box(22.6, 1.02, 0.34, 0, -1.02, pool.minZ - 0.17, poolTileMat, { cast: false });
+  box(22.6, 1.02, 0.34, 0, -1.02, pool.maxZ + 0.17, poolTileMat, { cast: false });
+
+  // Coping
+  const copingH = 0.06;
+  const copingW = 0.5;
+  box(24.0, copingH, copingW, 0, 0, 9.45, copingMat, { cast: false, walk: true });
+  box(24.0, copingH, copingW, 0, 0, -9.45, copingMat, { cast: false, walk: true });
+  box(copingW, copingH, 19.4, 11.45, 0, 0, copingMat, { cast: false, walk: true });
+  box(copingW, copingH, 19.4, -11.45, 0, 0, copingMat, { cast: false, walk: true });
+
+  // Two low tiled steps at the south edge
+  box(3.0, 0.52, 0.55, 0, -1.02, 8.95, poolTileMat, { cast: false, walk: true });
+  box(3.0, 0.72, 0.55, 0, -1.02, 9.5, poolTileMat, { cast: false, walk: true });
+
+  waterRegions.push({
+    name: 'atrium',
+    minX: pool.minX,
+    maxX: pool.maxX,
+    minZ: pool.minZ,
+    maxZ: pool.maxZ,
+    depth: WATER_LEVEL - pool.floorY,
+    floorY: pool.floorY,
+  });
+
+  // Columns standing in the water
+  for (const sx of [-1, 1]) {
+    for (const cz of [-5.2, 0, 5.2]) {
+      const cx = sx * 9.3;
+      box(1.5, 0.34, 1.5, cx, -0.72, cz, poolTileMat, { cast: false });
+      box(1.5, 0.34, 1.5, cx, -0.38, cz, poolTileMat, { cast: false });
+      cylinder(0.5, 7.66, cx, -0.04, cz, wallMat);
+      // capital
+      box(1.25, 0.22, 1.25, cx, 7.62, cz, copingMat);
+      circles.push({ x: cx, z: cz, r: 0.83 });
+    }
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* Atrium walls                                                      */
+  /* ---------------------------------------------------------------- */
+
+  // South wall — wainscot + plaster
+  box(34, 2.3, 0.4, 0, 0, 13.2, wallMat);
+  box(34, 5.7, 0.4, 0, 2.3, 13.2, plasterMat);
+  box(34, 0.09, 0.5, 0, 2.28, 13.18, copingMat);
+  collider(-17.2, 17.2, 12.95, 13.45);
+
+  // South wall arched decorative windows
   function fakeArchWindow(x, y, z, rotY, width, height, withBars = true) {
     const group = new THREE.Group();
     const plateShape = archShape(width + 0.28, height + 0.24);
@@ -231,12 +271,13 @@ export function buildWorld(scene, renderer) {
     group.add(glow);
 
     if (withBars) {
+      const barMat = darkMat;
       for (const bx of [-width * 0.25, width * 0.25]) {
-        const bar = new THREE.Mesh(new THREE.BoxGeometry(0.055, height * 0.82, 0.05), darkMat);
+        const bar = new THREE.Mesh(new THREE.BoxGeometry(0.055, height * 0.82, 0.05), barMat);
         bar.position.set(bx, height * 0.42, 0.07);
         group.add(bar);
       }
-      const bar = new THREE.Mesh(new THREE.BoxGeometry(width * 0.9, 0.055, 0.05), darkMat);
+      const bar = new THREE.Mesh(new THREE.BoxGeometry(width * 0.9, 0.055, 0.05), barMat);
       bar.position.set(0, height * 0.55, 0.07);
       group.add(bar);
     }
@@ -247,12 +288,17 @@ export function buildWorld(scene, renderer) {
     return group;
   }
 
+  fakeArchWindow(-9, 2.5, 12.98, Math.PI, 3.2, 4.2);
+  fakeArchWindow(0, 2.5, 12.98, Math.PI, 3.2, 4.2);
+  fakeArchWindow(9, 2.5, 12.98, Math.PI, 3.2, 4.2);
+
+  // North feature wall (extruded, three arches)
   function buildArchWall({
     width, height, thickness, holes, x, z, rotY = 0, material = wallMat,
   }) {
     const shape = new THREE.Shape();
-    shape.moveTo(-width / 2, -0.3);
-    shape.lineTo(width / 2, -0.3);
+    shape.moveTo(-width / 2, 0);
+    shape.lineTo(width / 2, 0);
     shape.lineTo(width / 2, height);
     shape.lineTo(-width / 2, height);
     shape.closePath();
@@ -275,232 +321,115 @@ export function buildWorld(scene, renderer) {
     return mesh;
   }
 
-  function makeBench(x, z, rotY = 0, y = 0) {
-    const bench = new THREE.Group();
-    const benchTop = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.09, 0.42), copingMat);
-    benchTop.position.y = 0.45;
-    benchTop.castShadow = true;
-    bench.add(benchTop);
-    for (const bx of [-0.88, 0.88]) {
-      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.45, 0.36), metalMat);
-      leg.position.set(bx, 0.225, 0);
-      leg.castShadow = true;
-      bench.add(leg);
-    }
-    bench.position.set(x, y, z);
-    bench.rotation.y = rotY;
-    add(bench);
-    return bench;
-  }
-
-  function makeChair(x, z, rotY = 0) {
-    const chair = new THREE.Group();
-    const seat = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.05, 0.48), plasticMat);
-    seat.position.y = 0.44;
-    seat.castShadow = true;
-    seat.receiveShadow = true;
-    chair.add(seat);
-    const back = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.54, 0.045), plasticMat);
-    back.position.set(0, 0.7, -0.22);
-    back.rotation.x = -0.08;
-    back.castShadow = true;
-    chair.add(back);
-    for (const lx of [-0.22, 0.22]) {
-      for (const lz of [-0.19, 0.19]) {
-        const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.022, 0.44, 8), plasticMat);
-        leg.position.set(lx, 0.22, lz);
-        leg.castShadow = true;
-        chair.add(leg);
-      }
-    }
-    chair.position.set(x, 0, z);
-    chair.rotation.y = rotY;
-    add(chair);
-    return chair;
-  }
-
-  /* ---------------------------------------------------------------- */
-  /* The Grand Pool — central atrium                                   */
-  /* ---------------------------------------------------------------- */
-
-  const ATRIUM = { halfX: 28, halfZ: 20, wall: 0.6, height: 11 };
-  const POOL = { minX: -18, maxX: 18, minZ: -14, maxZ: 14, floorY: -1.0 };
-
-  // Deck slabs overlap under the perimeter walls and the pool coping.
-  slab(58.4, 7.2, 0, 17.6);               // south
-  slab(58.4, 7.2, 0, -17.6);              // north
-  slab(11.2, 28, -23.6, 0);               // west
-  slab(11.2, 28, 23.6, 0);                // east
-  // Threshold strips bridge the wall openings into the side rooms.
-  slab(7.4, 2.4, 0, -20.9);
-  slab(2.4, 7.4, 28.9, 0);
-  slab(2.4, 32, -28.9, 0);
-
-  // Main basin
-  box(36.6, 0.3, 28.6, 0, -1.3, 0, poolTileMat, { cast: false, walk: true });
-  box(0.36, 1.04, 28.6, POOL.minX - 0.18, -1.04, 0, poolTileMat, { cast: false });
-  box(0.36, 1.04, 28.6, POOL.maxX + 0.18, -1.04, 0, poolTileMat, { cast: false });
-  box(36.6, 1.04, 0.36, 0, -1.04, POOL.minZ - 0.18, poolTileMat, { cast: false });
-  box(36.6, 1.04, 0.36, 0, -1.04, POOL.maxZ + 0.18, poolTileMat, { cast: false });
-
-  // Broad south steps into the atrium pool
-  for (let i = 0; i < 4; i++) {
-    const top = -0.2 - i * 0.2;
-    box(6.2, top + 1.0, 0.7, 0, -1.0, 13.65 - i * 0.7, poolTileMat, { cast: false, walk: true });
-  }
-
-  // Coping
-  const copingH = 0.07;
-  const copingW = 0.56;
-  box(37.0, copingH, copingW, 0, 0, 14.08, copingMat, { cast: false, walk: true });
-  box(37.0, copingH, copingW, 0, 0, -14.08, copingMat, { cast: false, walk: true });
-  box(copingW, copingH, 29.1, 18.08, 0, 0, copingMat, { cast: false, walk: true });
-  box(copingW, copingH, 29.1, -18.08, 0, 0, copingMat, { cast: false, walk: true });
-
-  waterRegions.push({
-    name: 'atrium',
-    minX: POOL.minX,
-    maxX: POOL.maxX,
-    minZ: POOL.minZ,
-    maxZ: POOL.maxZ,
-    depth: WATER_LEVEL - POOL.floorY,
-    floorY: POOL.floorY,
-  });
-
-  // Atrium colonnade
-  for (const sx of [-1, 1]) {
-    for (const cz of [-10, 0, 10]) {
-      const cx = sx * 24;
-      box(1.9, 0.3, 1.9, cx, 0, cz, copingMat, { cast: false, walk: true });
-      box(1.7, 0.22, 1.7, cx, 0.3, cz, poolTileMat, { cast: false, walk: true });
-      cylinder(0.58, 10.1, cx, 0.5, cz, wallMat);
-      box(1.45, 0.24, 1.45, cx, 10.6, cz, copingMat);
-      circles.push({ x: cx, z: cz, r: 1.05 });
-    }
-  }
-
-  // Inner colonnade rising out of the pool
-  for (const sx of [-1, 1]) {
-    for (const cz of [-7.5, 0, 7.5]) {
-      const cx = sx * 11.5;
-      box(1.7, 0.36, 1.7, cx, -1.0, cz, poolTileMat, { cast: false });
-      box(1.5, 0.3, 1.5, cx, -0.64, cz, poolTileMat, { cast: false });
-      cylinder(0.5, 11.4, cx, -0.34, cz, wallMat);
-      box(1.2, 0.2, 1.2, cx, 11.06, cz, copingMat);
-      circles.push({ x: cx, z: cz, r: 0.94 });
-    }
-  }
-
-  // South wall (solid, with glowing arched windows)
-  wall(56.6, ATRIUM.height, ATRIUM.wall, 0, 20.3, wallMat);
-  box(56.6, 0.1, 0.7, 0, 3.18, 20.18, copingMat);
-  for (const wx of [-16, 0, 16]) {
-    fakeArchWindow(wx, 3.55, 19.96, Math.PI, 4.0, 5.4);
-  }
-  collider(-28.3, 28.3, 19.95, 20.65);
-
-  // North feature wall — central arch to the Long Hall, side alcoves
-  buildArchWall({
-    width: 56.4,
-    height: ATRIUM.height,
-    thickness: ATRIUM.wall,
-    holes: [
-      { cx: -16, width: 4.6, height: 6.2 },
-      { cx: 0, width: 7.0, height: 8.0 },
-      { cx: 16, width: 4.6, height: 6.2 },
-    ],
-    x: 0,
-    z: -20.6,
-  });
-  const northSegments = [
-    [-28.2, -18.3], [-13.7, -3.5], [3.5, 13.7], [18.3, 28.2],
+  const northHoles = [
+    { cx: 0, width: 4.6, height: 5.8 },
+    { cx: -10, width: 3.3, height: 4.7 },
+    { cx: 10, width: 3.3, height: 4.7 },
   ];
-  for (const [a, b] of northSegments) collider(a, b, -20.65, -19.95);
+  buildArchWall({ width: 34, height: 8, thickness: 0.5, holes: northHoles, x: 0, z: -13.5 });
+  // wall colliders (solid segments)
+  const northSegments = [
+    [-17, -11.65], [-8.35, -2.3], [2.3, 8.35], [11.65, 17],
+  ];
+  for (const [a, b] of northSegments) collider(a, b, -13.55, -12.95);
 
-  // Side alcoves behind the north wall
-  for (const cx of [-16, 16]) {
-    slab(5.2, 3.6, cx, -21.4);
-    wall(0.36, 6.5, 3.9, cx - 2.55, -21.4, plasterMat);
-    wall(0.36, 6.5, 3.9, cx + 2.55, -21.4, plasterMat);
-    wall(5.2, 6.5, 0.36, cx, -23.3, plasterMat);
-    box(5.2, 0.4, 3.9, cx, 6.2, -21.4, plasterMat);
-    const glow = new THREE.Mesh(new THREE.PlaneGeometry(4.4, 5.4), hazeMat);
-    glow.position.set(cx, 2.9, -23.1);
+  // north side-alcoves with glowing back walls
+  for (const cx of [-10, 10]) {
+    const half = 1.65;
+    // floor, sides, back, glow
+    box(3.3, 0.4, 1.4, cx, -0.4, -14.2, floorMat, { cast: false, walk: true });
+    box(0.2, 5.0, 1.4, cx - half, 0, -14.2, plasterMat, { cast: false });
+    box(0.2, 5.0, 1.4, cx + half, 0, -14.2, plasterMat, { cast: false });
+    box(3.3, 5.0, 0.2, cx, 0, -14.9, plasterMat);
+    // glow plane on alcove back
+    const glow = new THREE.Mesh(new THREE.PlaneGeometry(3.1, 4.6), hazeMat);
+    glow.position.set(cx, 2.4, -14.78);
     add(glow);
-    collider(cx - 2.75, cx + 2.75, -23.5, -23.05);
-    collider(cx - 2.75, cx - 2.35, -23.4, -19.9);
-    collider(cx + 2.35, cx + 2.75, -23.4, -19.9);
+    collider(cx - half - 0.1, cx + half + 0.1, -15.1, -14.75);
+    collider(cx - half - 0.1, cx - half + 0.1, -14.9, -13.0);
+    collider(cx + half - 0.1, cx + half + 0.1, -14.9, -13.0);
   }
 
-  // East arch wall into the Deep End
-  buildArchWall({
-    width: 32,
-    height: ATRIUM.height,
-    thickness: ATRIUM.wall,
-    holes: [{ cx: 0, width: 7.0, height: 8.0 }],
-    x: 28.6,
-    z: 0,
-    rotY: -Math.PI / 2,
-  });
-  collider(27.95, 28.65, -16.2, -3.5);
-  collider(27.95, 28.65, 3.5, 16.2);
+  // door frame trim for center arch
+  box(4.9, 0.16, 0.62, 0, 5.82, -13.25, copingMat);
 
-  // West arch wall into the Mirror Gallery
+  // East wall with center arch
   buildArchWall({
-    width: 32,
-    height: ATRIUM.height,
-    thickness: ATRIUM.wall,
+    width: 26, height: 8, thickness: 0.5, holes: [{ cx: 0, width: 4.4, height: 5.6 }],
+    x: 17.5, z: 0, rotY: -Math.PI / 2,
+  });
+  collider(16.95, 17.55, -13, -2.2);
+  collider(16.95, 17.55, 2.2, 13);
+
+  // West wall with three arches / window alcoves
+  buildArchWall({
+    width: 26, height: 8, thickness: 0.5,
     holes: [
-      { cx: -12, width: 5.2, height: 7.0 },
-      { cx: 0, width: 5.2, height: 7.0 },
-      { cx: 12, width: 5.2, height: 7.0 },
+      { cx: -8, width: 3.1, height: 4.6 },
+      { cx: 0, width: 3.1, height: 4.6 },
+      { cx: 8, width: 3.1, height: 4.6 },
     ],
-    x: -28.6,
-    z: 0,
-    rotY: Math.PI / 2,
+    x: -17.5, z: 0, rotY: Math.PI / 2,
   });
   const westSegments = [
-    [-16.2, -14.6], [-9.4, -2.6], [2.6, 9.4], [14.6, 16.2],
+    [-13, -9.55], [-6.45, -1.55], [1.55, 6.45], [9.55, 13],
   ];
-  for (const [a, b] of westSegments) collider(-28.65, -27.95, a, b);
+  for (const [a, b] of westSegments) collider(-17.55, -16.95, a, b);
 
-  // Frames around the shared openings
-  box(8.1, 0.2, 0.7, 0, 8.0, -20.15, copingMat);
-  box(8.1, 0.2, 0.7, 0, 8.0, 20.15, copingMat);
-  box(0.7, 0.2, 8.1, 27.95, 8.0, 0, copingMat);
-  box(0.7, 0.2, 8.1, -27.95, 8.0, 0, copingMat);
-
-  // Ceiling with three long skylight strips
-  const atriumCeilingY = ATRIUM.height;
-  const skylights = [
-    { x: -12, z: 0, w: 4.4, d: 28 },
-    { x: 0, z: 0, w: 4.4, d: 28 },
-    { x: 12, z: 0, w: 4.4, d: 28 },
-  ];
-  box(58.4, 0.6, 7.2, 0, atriumCeilingY - 0.6, 17.6, plasterMat);
-  box(58.4, 0.6, 7.2, 0, atriumCeilingY - 0.6, -17.6, plasterMat);
-  const xPanels = [[-29.2, -14.2], [-9.8, -2.2], [2.2, 9.8], [14.2, 29.2]];
-  for (const [a, b] of xPanels) {
-    box(b - a, 0.6, 28, (a + b) / 2, atriumCeilingY - 0.6, 0, plasterMat);
+  for (const wz of [-8, 0, 8]) {
+    const half = 1.55;
+    box(1.4, 0.4, 3.1, -18.2, -0.4, wz, floorMat, { cast: false, walk: true });
+    box(1.4, 5.0, 0.2, -18.2, 0, wz - half, plasterMat, { cast: false });
+    box(1.4, 5.0, 0.2, -18.2, 0, wz + half, plasterMat, { cast: false });
+    box(0.2, 5.0, 3.3, -18.9, 0, wz, plasterMat);
+    const glow = new THREE.Mesh(new THREE.PlaneGeometry(2.9, 4.4), hazeMat);
+    glow.rotation.y = Math.PI / 2;
+    glow.position.set(-18.72, 2.3, wz);
+    add(glow);
+    collider(-19.1, -18.75, wz - half - 0.1, wz + half + 0.1);
+    collider(-18.9, -17.0, wz - half - 0.1, wz - half + 0.1);
+    collider(-18.9, -17.0, wz + half - 0.1, wz + half + 0.1);
   }
+
+  /* ---------------------------------------------------------------- */
+  /* Ceiling + skylights — atrium                                      */
+  /* ---------------------------------------------------------------- */
+
+  const atriumCeilingY = 8;
+  const skylights = [
+    { x: -8, z: 0, w: 2.8, d: 17.4 },
+    { x: 0, z: 0, w: 2.8, d: 17.4 },
+    { x: 8, z: 0, w: 2.8, d: 17.4 },
+  ];
+
+  // ceiling pieces around strips
+  const stripXs = [-9.4, -6.6, -1.4, 1.4, 6.6, 9.4];
+  box(34, 0.5, 4.5, 0, atriumCeilingY - 0.5, 10.75, plasterMat, { cast: true });
+  box(34, 0.5, 4.5, 0, atriumCeilingY - 0.5, -10.75, plasterMat, { cast: true });
+  const xPanels = [[-17, -9.4], [-6.6, -1.4], [1.4, 6.6], [9.4, 17]];
+  for (const [a, b] of xPanels) {
+    box(b - a, 0.5, 17, (a + b) / 2, atriumCeilingY - 0.5, 0, plasterMat, { cast: true });
+  }
+
+  // skylight frames & mullions
   for (const sk of skylights) {
-    box(0.16, 0.26, sk.d, sk.x - sk.w / 2, atriumCeilingY - 0.26, 0, metalMat);
-    box(0.16, 0.26, sk.d, sk.x + sk.w / 2, atriumCeilingY - 0.26, 0, metalMat);
-    for (let z = -sk.d / 2 + 2; z < sk.d / 2; z += 3.2) {
-      box(sk.w, 0.18, 0.12, sk.x, atriumCeilingY - 0.23, z, metalMat);
+    box(0.13, 0.22, sk.d, sk.x - sk.w / 2, atriumCeilingY - 0.22, 0, metalMat);
+    box(0.13, 0.22, sk.d, sk.x + sk.w / 2, atriumCeilingY - 0.22, 0, metalMat);
+    for (let z = -sk.d / 2 + 1.1; z < sk.d / 2; z += 2.1) {
+      box(sk.w, 0.16, 0.1, sk.x, atriumCeilingY - 0.19, z, metalMat);
     }
   }
 
-  // Sky plane above everything
-  const sky = new THREE.Mesh(new THREE.PlaneGeometry(200, 180), skyMat);
+  // sky plane above everything
+  const sky = new THREE.Mesh(new THREE.PlaneGeometry(90, 70), skyMat);
   sky.name = 'sky';
   sky.rotation.x = Math.PI / 2;
-  sky.position.set(0, 15.5, -18);
+  sky.position.set(0, 11.4, -8);
   add(sky);
 
-  // Light shafts
-  const sunPos = new THREE.Vector3(-70, 100, 48);
-  const sunTarget = new THREE.Vector3(0, -2, -12);
+  // skylight light shafts
+  const sunPos = new THREE.Vector3(-26, 38, 18);
+  const sunTarget = new THREE.Vector3(0, 0, -3);
   const sunDir = sunPos.clone().sub(sunTarget).normalize();
   const shaftDir = sunDir.clone().negate();
 
@@ -508,7 +437,7 @@ export function buildWorld(scene, renderer) {
     uniforms: {
       uTime: { value: 0 },
       uColor: { value: new THREE.Color(1.0, 0.93, 0.78) },
-      uOpacity: { value: 0.022 },
+      uOpacity: { value: 0.024 },
     },
     transparent: true,
     depthWrite: false,
@@ -580,190 +509,112 @@ export function buildWorld(scene, renderer) {
   }
 
   /* ---------------------------------------------------------------- */
-  /* The Long Hall — north wing                                        */
+  /* North corridor                                                    */
   /* ---------------------------------------------------------------- */
 
-  const HALL = { minX: -9, maxX: 9, minZ: -54, maxZ: -20, height: 8 };
-  const hallPool = { minX: -7.8, maxX: 7.8, minZ: -50, maxZ: -25.7, floorY: -0.71 };
-
-  // entry deck, side walkways, far deck, threshold
-  slab(19.6, 4.2, 0, -22.0);
-  slab(2.2, 25.4, -8.7, -37.85);
-  slab(2.2, 25.4, 8.7, -37.85);
-  slab(19.6, 5.2, 0, -52.4);
-
-  // pool floor and edges
-  box(hallPool.maxX - hallPool.minX + 0.7, 0.3, hallPool.maxZ - hallPool.minZ + 0.7,
-    0, hallPool.floorY - 0.3, (hallPool.minZ + hallPool.maxZ) / 2,
-    poolTileMat, { cast: false, walk: true });
-  box(0.34, 0.75, 24.6, hallPool.minX - 0.17, hallPool.floorY, -37.85, poolTileMat, { cast: false });
-  box(0.34, 0.75, 24.6, hallPool.maxX + 0.17, hallPool.floorY, -37.85, poolTileMat, { cast: false });
-  box(16.3, 0.75, 0.34, 0, hallPool.floorY, hallPool.minZ - 0.17, poolTileMat, { cast: false });
-  box(16.3, 0.75, 0.34, 0, hallPool.floorY, hallPool.maxZ + 0.17, poolTileMat, { cast: false });
-  box(16.5, copingH, 0.55, 0, 0, hallPool.maxZ + 0.38, copingMat, { cast: false, walk: true });
-  box(16.5, copingH, 0.55, 0, 0, hallPool.minZ - 0.38, copingMat, { cast: false, walk: true });
-
-  // entry steps down to the shallow water
-  box(6.8, 0.54, 0.6, 0, -0.72, -24.65, poolTileMat, { cast: false, walk: true });
-  box(6.8, 0.30, 0.6, 0, -0.72, -25.15, poolTileMat, { cast: false, walk: true });
-  box(6.8, 0.12, 0.6, 0, -0.72, -25.65, poolTileMat, { cast: false, walk: true });
-
+  const corridor = { minX: -6.5, maxX: 6.5, minZ: -27.5, maxZ: -13.5 };
+  // dry entry strip
+  box(13, 0.4, 1.6, 0, -0.4, -14.3, floorMat, { cast: false, walk: true });
+  box(4.8, 0.4, 0.9, 0, -0.4, -13.25, floorMat, { cast: false, walk: true });
+  // shallow water floor
+  box(13, 0.3, 12.6, 0, -0.82, -21.3, poolTileMat, { cast: false, walk: true });
+  // entry steps down
+  box(13, 0.2, 0.5, 0, -0.38, -15.3, poolTileMat, { cast: false, walk: true });
+  box(13, 0.37, 0.5, 0, -0.38, -14.8, poolTileMat, { cast: false, walk: true });
   waterRegions.push({
-    name: 'hall',
-    minX: hallPool.minX,
-    maxX: hallPool.maxX,
-    minZ: hallPool.minZ,
-    maxZ: hallPool.maxZ,
-    depth: WATER_LEVEL - hallPool.floorY,
-    floorY: hallPool.floorY,
+    name: 'corridor',
+    minX: -6.2,
+    maxX: 6.2,
+    minZ: -27.2,
+    maxZ: -15.0,
+    depth: WATER_LEVEL + 0.52,
+    floorY: -0.52,
   });
 
-  // side walls
+  // side walls with tiled wainscot
   for (const sx of [-1, 1]) {
-    wall(0.6, HALL.height, 35.2, sx * 9.3, -37.1, wallMat);
-    box(0.1, 0.1, 35.2, sx * 8.95, 2.7, -37.1, copingMat);
-    collider(sx === -1 ? -9.65 : 8.95, sx === -1 ? -8.95 : 9.65, -54.8, -19.8);
+    box(0.4, 2.4, 14.2, sx * 6.7, -0.6, -20.6, wallMat);
+    box(0.4, 2.8, 14.2, sx * 6.7, 1.8, -20.6, plasterMat);
+    box(0.09, 0.09, 14.2, sx * 6.62, 2.35, -20.6, copingMat);
+    collider(sx === -1 ? -6.95 : 6.45, sx === -1 ? -6.45 : 6.95, -27.8, -13.4);
   }
-
-  // far wall + glowing arch
-  wall(19.2, HALL.height, 0.6, 0, -54.3, plasterMat);
-  collider(-9.8, 9.8, -54.65, -53.95);
+  // far wall
+  box(13.4, 5.2, 0.4, 0, 0, -27.7, plasterMat);
+  collider(-6.9, 6.9, -28.0, -27.4);
+  // end-wall glow
   const endWindow = new THREE.Group();
-  const endBacking = new THREE.Mesh(new THREE.ShapeGeometry(archShape(5.6, 5.9), 24), darkMat);
+  const endBacking = new THREE.Mesh(new THREE.ShapeGeometry(archShape(4.1, 4.4), 24), darkMat);
   endBacking.position.z = 0.012;
   endWindow.add(endBacking);
-  const endGlow = new THREE.Mesh(new THREE.ShapeGeometry(archShape(5.2, 5.5), 24), hazeMat);
+  const endGlow = new THREE.Mesh(new THREE.ShapeGeometry(archShape(3.8, 4.1), 24), hazeMat);
   endGlow.position.z = 0.05;
   endWindow.add(endGlow);
-  for (const bx of [-1.9, 1.9]) {
-    const bar = new THREE.Mesh(new THREE.BoxGeometry(0.08, 4.6, 0.06), darkMat);
-    bar.position.set(bx, 2.3, 0.08);
+  for (const bx of [-1.5, 1.5]) {
+    const bar = new THREE.Mesh(new THREE.BoxGeometry(0.08, 3.4, 0.06), darkMat);
+    bar.position.set(bx, 1.7, 0.08);
     endWindow.add(bar);
   }
-  endWindow.position.set(0, 0.7, -53.98);
+  endWindow.position.set(0, 0.55, -27.46);
   add(endWindow);
 
-  // ceiling with central slot
-  box(19.6, 0.5, 6.2, 0, 7.5, -22.7, plasterMat);
-  box(19.6, 0.5, 4.8, 0, 7.5, -52.6, plasterMat);
-  box(7.6, 0.5, 24.6, -5.8, 7.5, -38.0, plasterMat);
-  box(7.6, 0.5, 24.6, 5.8, 7.5, -38.0, plasterMat);
-  box(0.14, 0.24, 24.6, -2.2, 7.5, -38.0, metalMat);
-  box(0.14, 0.24, 24.6, 2.2, 7.5, -38.0, metalMat);
-  for (let z = -49.4; z <= -27; z += 3.1) box(4.4, 0.16, 0.1, 0, 7.52, z, metalMat);
-  addShaft(-2.2, 2.2, -50, -26, 7.45);
+  // corridor ceiling with slot
+  box(13.4, 0.4, 2.4, 0, 4.6, -16.2, plasterMat);
+  box(13.4, 0.4, 1.9, 0, 4.6, -26.55, plasterMat);
+  box(5.4, 0.4, 8.2, -4.0, 4.6, -21.5, plasterMat);
+  box(5.4, 0.4, 8.2, 4.0, 4.6, -21.5, plasterMat);
+  const corridorSlot = { x: 0, z: -21.5, w: 2.6, d: 8.2 };
+  box(0.12, 0.18, corridorSlot.d, -1.3, 4.42, -21.5, metalMat);
+  box(0.12, 0.18, corridorSlot.d, 1.3, 4.42, -21.5, metalMat);
+  for (let z = -25; z <= -18; z += 2.1) box(2.6, 0.14, 0.09, 0, 4.44, z, metalMat);
+  addShaft(-1.3, 1.3, -25.6, -17.4, 4.35);
 
-  // square pillars standing in the shallow water
-  for (const px of [-5.3, 5.3]) {
-    for (const pz of [-28.6, -37.4, -46.2]) {
-      box(0.74, 7.4, 0.74, px, -0.71, pz, wallMat);
-      box(0.9, 0.16, 0.9, px, 6.6, pz, copingMat);
-      circles.push({ x: px, z: pz, r: 0.62 });
+  // corridor square pillars
+  for (const px of [-3.2, 3.2]) {
+    for (const pz of [-18, -22, -26]) {
+      box(0.65, 5.2, 0.65, px, -0.6, pz, wallMat);
+      box(0.78, 0.14, 0.78, px, 4.46, pz, copingMat);
+      circles.push({ x: px, z: pz, r: 0.52 });
     }
   }
 
-  // benches on the dry entry
-  makeBench(-6.7, -21.4, 0.08);
-  makeBench(6.7, -21.4, -0.08);
-
-  /* ---------------------------------------------------------------- */
-  /* The Mirror Gallery — west wing                                    */
-  /* ---------------------------------------------------------------- */
-
-  const GAL = { minX: -56, maxX: -28, minZ: -16, maxZ: 16, height: 8 };
-  const galPool = { minX: -49, maxX: -35, minZ: -10, maxZ: 10, floorY: -0.68 };
-
-  // deck slabs (they overlap the shared wall and the outer wall)
-  slab(8.1, 34.4, -53.05, 0);
-  slab(8.3, 34.4, -30.85, 0);
-  slab(14, 7.2, -42, 13.4);
-  slab(14, 7.2, -42, -13.4);
-
-  // pool
-  box(14.7, 0.3, 20.7, -42, galPool.floorY - 0.3, 0, poolTileMat, { cast: false, walk: true });
-  box(0.34, 0.72, 20.7, galPool.minX - 0.17, galPool.floorY, 0, poolTileMat, { cast: false });
-  box(0.34, 0.72, 20.7, galPool.maxX + 0.17, galPool.floorY, 0, poolTileMat, { cast: false });
-  box(14.7, 0.72, 0.34, -42, galPool.floorY, galPool.minZ - 0.17, poolTileMat, { cast: false });
-  box(14.7, 0.72, 0.34, -42, galPool.floorY, galPool.maxZ + 0.17, poolTileMat, { cast: false });
-  box(15.1, copingH, 0.55, -42, 0, 10.38, copingMat, { cast: false, walk: true });
-  box(15.1, copingH, 0.55, -42, 0, -10.38, copingMat, { cast: false, walk: true });
-  box(0.55, copingH, 21.1, -34.38, 0, 0, copingMat, { cast: false, walk: true });
-  box(0.55, copingH, 21.1, -49.62, 0, 0, copingMat, { cast: false, walk: true });
-
-  // low steps at the east side of the gallery pool
-  box(0.7, 0.34, 5.2, -34.65, -0.68, 0, poolTileMat, { cast: false, walk: true });
-
-  waterRegions.push({
-    name: 'gallery',
-    minX: galPool.minX,
-    maxX: galPool.maxX,
-    minZ: galPool.minZ,
-    maxZ: galPool.maxZ,
-    depth: WATER_LEVEL - galPool.floorY,
-    floorY: galPool.floorY,
-  });
-
-  // outer walls
-  wall(0.6, GAL.height, 34.4, -56.3, 0, plasterMat);
-  collider(-56.65, -55.95, -17.2, 17.2);
-  wall(28.4, GAL.height, 0.6, -42, 16.3, plasterMat);
-  wall(28.4, GAL.height, 0.6, -42, -16.3, plasterMat);
-  collider(-57.2, -27.8, 15.95, 16.65);
-  collider(-57.2, -27.8, -16.65, -15.95);
-
-  // windows on the outer wall
-  for (const wz of [-9, 0, 9]) {
-    fakeArchWindow(-55.96, 2.35, wz, Math.PI / 2, 3.2, 4.8);
+  // corridor furniture: a lonely bench
+  const bench = new THREE.Group();
+  const benchTop = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.08, 0.38), copingMat);
+  benchTop.position.y = 0.45;
+  benchTop.castShadow = true;
+  bench.add(benchTop);
+  for (const bx of [-0.8, 0.8]) {
+    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.45, 0.32), metalMat);
+    leg.position.set(bx, 0.225, 0);
+    leg.castShadow = true;
+    bench.add(leg);
   }
-  fakeArchWindow(-42, 2.35, -15.96, 0, 3.2, 4.8);
-  fakeArchWindow(-42, 2.35, 15.96, Math.PI, 3.2, 4.8);
-
-  // columns rising out of the reflecting pool
-  for (const cz of [-6.2, 6.2]) {
-    box(1.6, 0.3, 1.6, -42, -0.68, cz, poolTileMat, { cast: false });
-    box(1.6, 0.25, 1.6, -42, -0.38, cz, poolTileMat, { cast: false });
-    cylinder(0.48, 7.3, -42, -0.13, cz, wallMat);
-    box(1.2, 0.2, 1.2, -42, 7.17, cz, copingMat);
-    circles.push({ x: -42, z: cz, r: 0.82 });
-  }
-
-  // ceiling with a central skylight
-  box(10.2, 0.5, 34.4, -52.1, 7.5, 0, plasterMat);
-  box(9.2, 0.5, 34.4, -32.4, 7.5, 0, plasterMat);
-  box(10, 0.5, 12.2, -42, 7.5, 11.1, plasterMat);
-  box(10, 0.5, 12.2, -42, 7.5, -11.1, plasterMat);
-  box(0.16, 0.24, 12, -47, 7.52, 0, metalMat);
-  box(0.16, 0.24, 12, -37, 7.52, 0, metalMat);
-  for (let z = -4.8; z <= 5; z += 2.4) box(10, 0.16, 0.1, -42, 7.52, z, metalMat);
-  addShaft(-47, -37, -5, 5, 7.45);
-
-  makeBench(-52.8, 0, Math.PI / 2);
-  makeBench(-31.2, 5.5, -Math.PI / 2);
-  makeChair(-30.9, -6.2, -0.8);
+  bench.position.set(4.9, -0.52, -16.4);
+  bench.rotation.y = 0.2;
+  add(bench);
 
   /* ---------------------------------------------------------------- */
-  /* The Deep End — east wing                                          */
+  /* East — the deep end                                               */
   /* ---------------------------------------------------------------- */
 
-  const DEEP = { minX: 28, maxX: 56, minZ: -16, maxZ: 16, height: 9 };
-  const deepPool = { minX: 34, maxX: 50, minZ: -11, maxZ: 11, floorY: -2.2 };
+  const eastRoom = { minX: 17.5, maxX: 30, minZ: -9.5, maxZ: 9.5 };
+  // walkways
+  box(2.5, 0.4, 19, 18.75, -0.4, 0, floorMat, { cast: false, walk: true });
+  box(1.2, 0.4, 4.8, 17.25, -0.4, 0, floorMat, { cast: false, walk: true });
+  box(2.0, 0.4, 19, 29, -0.4, 0, floorMat, { cast: false, walk: true });
+  box(10.5, 0.4, 3.0, 24.25, -0.4, 8, floorMat, { cast: false, walk: true });
+  box(10.5, 0.4, 3.0, 24.25, -0.4, -8, floorMat, { cast: false, walk: true });
 
-  // deck slabs
-  slab(6.4, 34.4, 30.8, 0);
-  slab(7.1, 34.4, 53.55, 0);
-  slab(16, 6.2, 42, 13.9);
-  slab(16, 6.2, 42, -13.9);
-
-  // basin
-  box(16.7, 0.3, 22.7, 42, deepPool.floorY - 0.3, 0, poolTileMat, { cast: false, walk: true });
-  box(0.36, 2.22, 22.7, deepPool.minX - 0.18, deepPool.floorY, 0, poolTileMat, { cast: false });
-  box(0.36, 2.22, 22.7, deepPool.maxX + 0.18, deepPool.floorY, 0, poolTileMat, { cast: false });
-  box(16.7, 2.22, 0.36, 42, deepPool.floorY, deepPool.minZ - 0.18, poolTileMat, { cast: false });
-  box(16.7, 2.22, 0.36, 42, deepPool.floorY, deepPool.maxZ + 0.18, poolTileMat, { cast: false });
-  box(17.1, copingH, 0.58, 42, 0, 11.27, copingMat, { cast: false, walk: true });
-  box(17.1, copingH, 0.58, 42, 0, -11.27, copingMat, { cast: false, walk: true });
-  box(0.58, copingH, 22.9, 34.27, 0, 0, copingMat, { cast: false, walk: true });
-  box(0.58, copingH, 22.9, 49.73, 0, 0, copingMat, { cast: false, walk: true });
+  const deepPool = { minX: 19.5, maxX: 28, minZ: -6.5, maxZ: 6.5, floorY: -1.5 };
+  box(8.9, 0.3, 13.4, 23.75, -1.8, 0, poolTileMat, { cast: false, walk: true });
+  box(0.34, 1.8, 13.4, deepPool.minX - 0.17, -1.8, 0, poolTileMat, { cast: false });
+  box(0.34, 1.8, 13.4, deepPool.maxX + 0.17, -1.8, 0, poolTileMat, { cast: false });
+  box(8.9, 1.8, 0.34, 23.75, -1.8, deepPool.minZ - 0.17, poolTileMat, { cast: false });
+  box(8.9, 1.8, 0.34, 23.75, -1.8, deepPool.maxZ + 0.17, poolTileMat, { cast: false });
+  box(9.4, copingH, 0.5, 23.75, 0, 6.75, copingMat, { cast: false, walk: true });
+  box(9.4, copingH, 0.5, 23.75, 0, -6.75, copingMat, { cast: false, walk: true });
+  box(0.5, copingH, 13.4, 19.25, 0, 0, copingMat, { cast: false, walk: true });
+  box(0.5, copingH, 13.4, 28.25, 0, 0, copingMat, { cast: false, walk: true });
 
   waterRegions.push({
     name: 'deep',
@@ -775,132 +626,110 @@ export function buildWorld(scene, renderer) {
     floorY: deepPool.floorY,
   });
 
-  // broad submerged steps on the west side
+  // broad submerged steps at the west side
+  const stepX0 = 19.5;
   for (let i = 0; i < 6; i++) {
-    const top = -0.02 - 0.31 * (i + 1);
-    box(0.52, top + 2.2, 6.2, 34.26 + i * 0.52, -2.2, 0, poolTileMat, { cast: false, walk: true });
+    const top = -0.02 - 0.245 * (i + 1);
+    box(0.42, top + 1.8, 2.6, stepX0 + 0.21 + i * 0.42, -1.8, 0, poolTileMat, { cast: false, walk: true });
   }
-
-  // ladder on the east coping
-  for (const rx of [49.55, 49.95]) {
-    const rail = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 1.6, 10, 1), chromeMat);
-    rail.position.set(rx, 0.55, 10.4);
+  // and a short ladder on the east side
+  for (const rx of [27.75, 28.15]) {
+    const rail = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 1.55, 10, 1), chromeMat);
+    rail.position.set(rx, 0.52, 6.42);
     rail.castShadow = true;
     add(rail);
   }
-  for (const ry of [0.12, 0.52, 0.94]) {
+  for (const ry of [0.12, 0.5, 0.9]) {
     const rung = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.4, 10, 1), chromeMat);
     rung.rotation.z = Math.PI / 2;
-    rung.position.set(49.75, ry, 10.4);
+    rung.position.set(27.95, ry, 6.42);
     rung.castShadow = true;
     add(rung);
   }
 
-  // outer walls
-  wall(0.6, DEEP.height, 34.4, 56.3, 0, plasterMat);
-  collider(55.95, 56.65, -17.2, 17.2);
-  wall(28.4, DEEP.height, 0.6, 42, 16.3, plasterMat);
-  wall(28.4, DEEP.height, 0.6, 42, -16.3, plasterMat);
-  collider(27.8, 57.2, 15.95, 16.65);
-  collider(27.8, 57.2, -16.65, -15.95);
-
-  // windows
-  fakeArchWindow(55.96, 2.5, -8, -Math.PI / 2, 3.4, 5.0);
-  fakeArchWindow(55.96, 2.5, 8, -Math.PI / 2, 3.4, 5.0);
-  fakeArchWindow(42, 2.5, -15.96, 0, 3.4, 5.0);
-  fakeArchWindow(42, 2.5, 15.96, Math.PI, 3.4, 5.0);
-
-  // columns rising from the deep water
-  for (const cz of [-7.4, 7.4]) {
-    box(1.6, 0.3, 1.6, 42, -2.2, cz, poolTileMat, { cast: false });
-    box(1.6, 0.3, 1.6, 42, -1.9, cz, poolTileMat, { cast: false });
-    cylinder(0.5, 8.7, 42, -1.6, cz, wallMat);
-    box(1.25, 0.22, 1.25, 42, 7.1, cz, copingMat);
-    circles.push({ x: 42, z: cz, r: 0.92 });
+  // deep room columns
+  for (const cz of [-3.6, 3.6]) {
+    box(1.4, 0.3, 1.4, 24, -1.5, cz, poolTileMat, { cast: false });
+    box(1.4, 0.3, 1.4, 24, -1.2, cz, poolTileMat, { cast: false });
+    cylinder(0.44, 7.3, 24, -0.9, cz, wallMat);
+    box(1.1, 0.18, 1.1, 24, 6.22, cz, copingMat);
+    circles.push({ x: 24, z: cz, r: 0.74 });
   }
+
+  // walls
+  box(12.9, 2.3, 0.4, 23.75, 0, -9.7, wallMat);
+  box(12.9, 4.1, 0.4, 23.75, 2.3, -9.7, plasterMat);
+  collider(17.3, 30.2, -9.95, -9.45);
+  box(12.9, 2.3, 0.4, 23.75, 0, 9.7, wallMat);
+  box(12.9, 4.1, 0.4, 23.75, 2.3, 9.7, plasterMat);
+  collider(17.3, 30.2, 9.45, 9.95);
+  box(0.4, 6.4, 19.4, 30.2, 0, 0, plasterMat);
+  collider(29.95, 30.45, -9.7, 9.7);
+
+  // east wall windows
+  fakeArchWindow(29.96, 2.3, -4.5, -Math.PI / 2, 2.6, 4.0);
+  fakeArchWindow(29.96, 2.3, 4.5, -Math.PI / 2, 2.6, 4.0);
 
   // ceiling with one big skylight
-  box(10.2, 0.55, 34.4, 32.9, 8.45, 0, plasterMat);
-  box(11.2, 0.55, 34.4, 51.6, 8.45, 0, plasterMat);
-  box(8, 0.55, 9.2, 42, 8.45, -12.6, plasterMat);
-  box(8, 0.55, 9.2, 42, 8.45, 12.6, plasterMat);
-  box(0.16, 0.26, 16.2, 38, 8.48, 0, metalMat);
-  box(0.16, 0.26, 16.2, 46, 8.48, 0, metalMat);
-  for (let z = -7.6; z <= 8; z += 2.6) box(8, 0.18, 0.12, 42, 8.48, z, metalMat);
-  addShaft(38, 46, -8, 8, 8.4);
+  box(12.5, 0.45, 3.6, 23.75, 6.4, 7.7, plasterMat);
+  box(12.5, 0.45, 3.6, 23.75, 6.4, -7.7, plasterMat);
+  box(3.5, 0.45, 11.8, 18.75, 6.4, 0, plasterMat);
+  box(2.7, 0.45, 11.8, 28.65, 6.4, 0, plasterMat);
+  const eastSky = { x: 23.75, z: 0, w: 6.8, d: 11.8 };
+  box(0.14, 0.2, eastSky.d, 20.35, 6.2, 0, metalMat);
+  box(0.14, 0.2, eastSky.d, 27.15, 6.2, 0, metalMat);
+  for (let z = -4.7; z <= 5; z += 2.4) box(6.8, 0.15, 0.1, 23.75, 6.22, z, metalMat);
+  addShaft(20.35, 27.15, -5.9, 5.9, 6.2);
 
-  // dead hanging lamp in the far corner
-  const lampWire = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 1.2, 6), darkMat);
-  lampWire.position.set(54.4, 7.8, -13.6);
+  // east room hanging lamp (dead) — quiet detail
+  const lampWire = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 1.1, 6), darkMat);
+  lampWire.position.set(28.7, 5.85, -8.2);
   add(lampWire);
-  const lampShade = new THREE.Mesh(new THREE.ConeGeometry(0.34, 0.24, 16, 1, true), darkMat);
-  lampShade.position.set(54.4, 7.15, -13.6);
+  const lampShade = new THREE.Mesh(new THREE.ConeGeometry(0.3, 0.22, 16, 1, true), darkMat);
+  lampShade.position.set(28.7, 5.28, -8.2);
   add(lampShade);
-
-  makeBench(54.6, 2.0, Math.PI / 2);
-  makeChair(31.0, -13.4, 0.6);
-
-  /* ---------------------------------------------------------------- */
-  /* Base trim — covers every wall/floor junction                      */
-  /* ---------------------------------------------------------------- */
-
-  const skirt = (w, d, x, z) => box(w, 0.055, d, x, -0.008, z, skirtMat, { cast: false, receive: true });
-
-  // Grand Pool — skirts stop at every opening
-  skirt(56.4, 0.05, 0, 19.98);
-  for (const [a, b] of [[-28.2, -18.3], [-13.7, -3.5], [3.5, 13.7], [18.3, 28.2]]) {
-    skirt(b - a, 0.05, (a + b) / 2, -19.98);
-  }
-  for (const [a, b] of [[-16.2, -3.5], [3.5, 16.2]]) {
-    skirt(0.05, b - a, 27.98, (a + b) / 2);
-  }
-  for (const [a, b] of [[-16.2, -14.55], [-9.45, -2.55], [2.55, 9.45], [14.55, 16.2]]) {
-    skirt(0.05, b - a, -27.98, (a + b) / 2);
-  }
-
-  // Long Hall
-  skirt(0.05, 34.4, 8.97, -37.0);
-  skirt(0.05, 34.4, -8.97, -37.0);
-  skirt(19.2, 0.05, 0, -53.97);
-
-  // Mirror Gallery
-  skirt(0.05, 31.8, -55.97, 0);
-  skirt(28.0, 0.05, -42, 15.97);
-  skirt(28.0, 0.05, -42, -15.97);
-
-  // Deep End
-  skirt(0.05, 31.8, 55.97, 0);
-  skirt(28.0, 0.05, 42, 15.97);
-  skirt(28.0, 0.05, 42, -15.97);
-
-  // alcove walls
-  for (const cx of [-16, 16]) {
-    skirt(4.9, 0.045, cx, -23.1);
-    skirt(0.045, 3.2, cx - 2.33, -21.4);
-    skirt(0.045, 3.2, cx + 2.33, -21.4);
-  }
 
   /* ---------------------------------------------------------------- */
   /* Props & life                                                      */
   /* ---------------------------------------------------------------- */
 
-  makeChair(-20.4, 17.1, 0.85);
-  makeChair(-19.7, 17.4, 1.15);
-  makeBench(-24.8, -17.0, 0.1);
+  // A plastic chair, alone
+  const chair = new THREE.Group();
+  const seat = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.05, 0.46), plasticMat);
+  seat.position.y = 0.44;
+  seat.castShadow = true;
+  seat.receiveShadow = true;
+  chair.add(seat);
+  const back = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.52, 0.045), plasticMat);
+  back.position.set(0, 0.7, -0.21);
+  back.rotation.x = -0.08;
+  back.castShadow = true;
+  chair.add(back);
+  for (const lx of [-0.21, 0.21]) {
+    for (const lz of [-0.18, 0.18]) {
+      const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.022, 0.44, 8), plasticMat);
+      leg.position.set(lx, 0.22, lz);
+      leg.castShadow = true;
+      chair.add(leg);
+    }
+  }
+  chair.position.set(-8.6, 0, 11.0);
+  chair.rotation.y = 0.65;
+  add(chair);
 
   // wall sign near the north doorway
   const sign = new THREE.Mesh(
-    new THREE.PlaneGeometry(1.7, 0.85),
+    new THREE.PlaneGeometry(1.4, 0.7),
     new THREE.MeshStandardMaterial({ map: tex.sign, roughness: 0.6, metalness: 0.0 })
   );
-  sign.position.set(-6.8, 2.35, -19.97);
+  sign.position.set(-4.4, 2.0, -12.97);
   sign.rotation.z = -0.004;
   add(sign);
 
   // shimmering reflected light on the walls above the water
   {
     const causticMat = new THREE.ShaderMaterial({
-      uniforms: { uTime: { value: 0 }, uOpacity: { value: 0.12 } },
+      uniforms: { uTime: { value: 0 }, uOpacity: { value: 0.13 } },
       transparent: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
@@ -931,7 +760,7 @@ export function buildWorld(scene, renderer) {
           return pow(abs(c), 8.0);
         }
         void main() {
-          float c = clamp(caustic(vUv * vec2(2.8, 1.4), uTime * 0.55), 0.0, 4.0);
+          float c = clamp(caustic(vUv * vec2(2.4, 1.2), uTime * 0.55), 0.0, 4.0);
           float edge = smoothstep(0.0, 0.14, vUv.x) * smoothstep(1.0, 0.86, vUv.x);
           edge *= smoothstep(0.0, 0.18, vUv.y) * smoothstep(1.0, 0.7, vUv.y);
           vec3 col = min(vec3(0.55, 0.88, 0.82) * (0.4 + c * 1.7), vec3(3.0));
@@ -940,16 +769,10 @@ export function buildWorld(scene, renderer) {
       `,
     });
     timeUniforms.push(causticMat.uniforms.uTime);
-    for (const spec of [
-      { x: -14, y: 2.1, z: -19.92, w: 5.2, h: 3.4 },
-      { x: 14, y: 2.1, z: -19.92, w: 5.2, h: 3.4 },
-      { x: 55.92, y: 2.1, z: -8, w: 4.6, h: 3.4, rotY: -Math.PI / 2 },
-      { x: -55.92, y: 2.1, z: 0, w: 4.6, h: 3.4, rotY: Math.PI / 2 },
-    ]) {
-      const glow = new THREE.Mesh(new THREE.PlaneGeometry(spec.w, spec.h), causticMat);
+    for (const cx of [-6.4, 6.4]) {
+      const glow = new THREE.Mesh(new THREE.PlaneGeometry(3.6, 3.2), causticMat);
       glow.name = 'wallcaustic';
-      glow.position.set(spec.x, spec.y, spec.z);
-      if (spec.rotY) glow.rotation.y = spec.rotY;
+      glow.position.set(cx, 1.8, -12.94);
       add(glow);
     }
   }
@@ -966,35 +789,27 @@ export function buildWorld(scene, renderer) {
     floats.push({ mesh, x, z, phase: Math.random() * Math.PI * 2, r: 0.2 });
     return mesh;
   }
-  makeFloat(8.6, 4.2, orangeMat, 0.5, 0.13);
-  makeFloat(-10.4, -6.2, tealMat, 0.38, 0.095);
-  makeFloat(-41.2, -4.0, orangeMat, 0.4, 0.1);
-  makeFloat(44.5, 4.5, tealMat, 0.34, 0.085);
+  makeFloat(5.7, 2.6, orangeMat, 0.44, 0.115);
+  makeFloat(-6.6, -4.0, tealMat, 0.34, 0.085);
 
-  // Ambient dust
+  // floating leaf-like debris? keep clean.
+
+  // Ambient dust in the shafts
   {
-    const count = 720;
+    const count = 300;
     const pos = new Float32Array(count * 3);
     const size = new Float32Array(count);
     const phase = new Float32Array(count);
     for (let i = 0; i < count; i++) {
-      const r = Math.random();
-      if (r < 0.48) {
-        pos[i * 3] = (Math.random() - 0.5) * 55;
-        pos[i * 3 + 1] = Math.random() * 9.5;
-        pos[i * 3 + 2] = (Math.random() - 0.5) * 38;
-      } else if (r < 0.68) {
-        pos[i * 3] = (Math.random() - 0.5) * 17;
-        pos[i * 3 + 1] = Math.random() * 6.6;
-        pos[i * 3 + 2] = -20 - Math.random() * 33;
-      } else if (r < 0.84) {
-        pos[i * 3] = 29 + Math.random() * 26;
-        pos[i * 3 + 1] = Math.random() * 8;
-        pos[i * 3 + 2] = (Math.random() - 0.5) * 31;
+      const inCorridor = i % 5 === 0;
+      if (inCorridor) {
+        pos[i * 3] = (Math.random() - 0.5) * 10;
+        pos[i * 3 + 1] = Math.random() * 4;
+        pos[i * 3 + 2] = -14 - Math.random() * 12;
       } else {
-        pos[i * 3] = -55 + Math.random() * 26;
-        pos[i * 3 + 1] = Math.random() * 7.2;
-        pos[i * 3 + 2] = (Math.random() - 0.5) * 31;
+        pos[i * 3] = (Math.random() - 0.5) * 32;
+        pos[i * 3 + 1] = Math.random() * 7;
+        pos[i * 3 + 2] = (Math.random() - 0.5) * 24;
       }
       size[i] = 0.55 + Math.random() * 1.15;
       phase[i] = Math.random() * Math.PI * 2;
@@ -1055,32 +870,25 @@ export function buildWorld(scene, renderer) {
   sun.target.position.copy(sunTarget);
   scene.add(sun.target);
   sun.castShadow = true;
-  sun.shadow.mapSize.set(4096, 4096);
-  sun.shadow.camera.left = -80;
-  sun.shadow.camera.right = 80;
-  sun.shadow.camera.top = 80;
-  sun.shadow.camera.bottom = -80;
+  sun.shadow.mapSize.set(2048, 2048);
+  sun.shadow.camera.left = -34;
+  sun.shadow.camera.right = 34;
+  sun.shadow.camera.top = 32;
+  sun.shadow.camera.bottom = -32;
   sun.shadow.camera.near = 1;
-  sun.shadow.camera.far = 210;
-  sun.shadow.bias = -0.00018;
-  sun.shadow.normalBias = 0.1;
+  sun.shadow.camera.far = 95;
+  sun.shadow.bias = -0.00035;
+  sun.shadow.normalBias = 0.035;
   scene.add(sun);
 
   const fill = new THREE.DirectionalLight(0xd8ecff, 0.20);
-  fill.position.set(34, 28, -44);
+  fill.position.set(14, 18, -24);
   scene.add(fill);
 
-  // cool bounce off each body of water
-  for (const [x, y, z, intensity, dist] of [
-    [0, 1.1, 0, 3.0, 34],
-    [-42, 1.0, 0, 2.2, 26],
-    [42, 1.1, 0, 2.6, 30],
-    [0, 0.5, -37, 1.8, 28],
-  ]) {
-    const bounce = new THREE.PointLight(0x9ad9cf, intensity, dist, 1.8);
-    bounce.position.set(x, y, z);
-    scene.add(bounce);
-  }
+  // give the water a little cool bounce light
+  const bounce = new THREE.PointLight(0x9ad9cf, 3.0, 26, 1.8);
+  bounce.position.set(0, 1.1, 0);
+  scene.add(bounce);
 
   /* ---------------------------------------------------------------- */
   /* Animation & zones                                                 */
@@ -1095,6 +903,7 @@ export function buildWorld(scene, renderer) {
       f.mesh.rotation.z = Math.sin(elapsed * 0.4 + f.phase) * 0.02;
       f.mesh.rotation.x = Math.cos(elapsed * 0.36 + f.phase) * 0.02;
     }
+    // very gentle shimmer in the windows
     hazeMat.color.setRGB(
       1.08 + Math.sin(elapsed * 0.23) * 0.02,
       1.05 + Math.sin(elapsed * 0.19 + 1.2) * 0.02,
@@ -1103,10 +912,10 @@ export function buildWorld(scene, renderer) {
   };
 
   const zoneAt = (x, z) => {
-    if (z < -20.2) return 'THE LONG HALL';
-    if (x > 28.2) return 'THE DEEP END';
-    if (x < -28.2) return 'THE MIRROR GALLERY';
-    return 'THE GRAND POOL';
+    if (z < -13.6) return 'THE LONG HALL';
+    if (x > 17.4) return 'THE DEEP END';
+    if (x < -16.9) return 'THE WINDOW ROOM';
+    return 'THE SUNLIT POOL';
   };
 
   const sunPatches = [
@@ -1114,9 +923,8 @@ export function buildWorld(scene, renderer) {
       minX: sk.x - sk.w / 2, maxX: sk.x + sk.w / 2,
       minZ: -sk.d / 2, maxZ: sk.d / 2, y: atriumCeilingY,
     })),
-    { minX: -2.2, maxX: 2.2, minZ: -50, maxZ: -26, y: 8 },
-    { minX: 38, maxX: 46, minZ: -8, maxZ: 8, y: 9 },
-    { minX: -47, maxX: -37, minZ: -5, maxZ: 5, y: 8 },
+    { minX: -1.3, maxX: 1.3, minZ: -25.6, maxZ: -17.4, y: 4.6 },
+    { minX: 20.35, maxX: 27.15, minZ: -5.9, maxZ: 5.9, y: 6.4 },
   ];
 
   return {

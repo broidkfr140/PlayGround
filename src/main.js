@@ -34,11 +34,11 @@ renderer.shadowMap.type = THREE.PCFShadowMap;
 const scene = new THREE.Scene();
 const fogColor = new THREE.Color(0xdfe5d7);
 scene.background = fogColor;
-scene.fog = new THREE.FogExp2(fogColor, 0.0065);
+scene.fog = new THREE.FogExp2(fogColor, 0.0105);
 
-const camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.06, 200);
+const camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.06, 120);
 camera.rotation.order = 'YXZ';
-camera.position.set(0, 1.64, 17.4);
+camera.position.set(0, 1.64, 11.4);
 
 const world = buildWorld(scene, renderer);
 const water = new PoolWater({
@@ -48,8 +48,8 @@ const water = new PoolWater({
   normalMap: world.textures.waterNormal,
   regions: world.waterRegions,
   level: WATER_LEVEL,
-  size: [132, 104],
-  center: [0, -17],
+  size: [72, 48],
+  center: [0, -8],
   sunPatches: world.sunPatches,
 });
 water.setSize(window.innerWidth * renderer.getPixelRatio(), window.innerHeight * renderer.getPixelRatio());
@@ -132,7 +132,7 @@ composer.addPass(grade);
 
 const player = {
   x: 0,
-  z: 17.4,
+  z: 11.4,
   floorY: 0,
   vx: 0,
   vz: 0,
@@ -148,9 +148,9 @@ const player = {
 };
 
 const keys = new Set();
+const START_POS = { x: 0, z: 11.4 };
 
 let started = false;
-let paused = false;
 let yaw = 0.015;
 let pitch = -0.035;
 let roll = 0;
@@ -160,18 +160,17 @@ let frameCount = 0;
 const raycaster = new THREE.Raycaster();
 const DOWN = new THREE.Vector3(0, -1, 0);
 
-function floorHitAt(x, z) {
+function floorAt(x, z) {
   raycaster.near = 0;
-  raycaster.far = 40;
+  raycaster.far = 30;
   const origin = new THREE.Vector3(x, 18, z);
   raycaster.set(origin, DOWN);
   const hits = raycaster.intersectObjects(world.walkables, false);
-  return hits.length ? hits[0].point.y : null;
-}
-
-function floorAt(x, z) {
-  const y = floorHitAt(x, z);
-  return y === null ? 0 : y;
+  if (hits.length) {
+    // highest walkable surface beneath us
+    return hits[0].point.y;
+  }
+  return 0;
 }
 
 function waterDepthAt(x, z) {
@@ -235,7 +234,7 @@ function updatePlayer(dt) {
 
   let ix = 0;
   let iz = 0;
-  if (started && !paused) {
+  if (started) {
     if (keys.has('KeyW') || keys.has('ArrowUp')) iz += 1;
     if (keys.has('KeyS') || keys.has('ArrowDown')) iz -= 1;
     if (keys.has('KeyD') || keys.has('ArrowRight')) ix += 1;
@@ -254,7 +253,7 @@ function updatePlayer(dt) {
 
   const sprinting = started && (keys.has('ShiftLeft') || keys.has('ShiftRight') || (player.touching && inputLen > 1.6));
   const depthFactor = 1 - Math.min(0.45, player.depth * 0.36);
-  const speed = (sprinting ? 5.5 : 3.05) * depthFactor;
+  const speed = (sprinting ? 4.25 : 2.45) * depthFactor;
   const desiredX = (forward.x * iz + right.x * ix) * speed;
   const desiredZ = (forward.y * iz + right.y * ix) * speed;
   const accel = 1 - Math.exp(-dt * (player.depth > 0.1 ? 4.8 : 9.5));
@@ -276,8 +275,8 @@ function updatePlayer(dt) {
   }
 
   // clip to overall bounds
-  player.x = Math.max(-56.2, Math.min(56.2, player.x));
-  player.z = Math.max(-54.2, Math.min(20.2, player.z));
+  player.x = Math.max(-18.6, Math.min(29.6, player.x));
+  player.z = Math.max(-27.2, Math.min(12.8, player.z));
 
   const newFloor = floorAt(player.x, player.z);
   player.floorY = newFloor;
@@ -322,10 +321,7 @@ function updatePlayer(dt) {
   // camera body
   const eye = 1.64;
   const wade = Math.min(0.2, player.depth * 0.12);
-  let targetY = player.floorY + eye - wade;
-  // In the deep basin, float the head above the waterline instead of
-  // letting the camera sink below the surface.
-  if (player.depth > 0.9) targetY = Math.max(targetY, WATER_LEVEL + 0.52);
+  const targetY = player.floorY + eye - wade;
   player.camY += (targetY - player.camY) * (1 - Math.exp(-dt * 11));
 
   const bobFreq = player.depth > 0.1 ? 8.2 : 7.0;
@@ -376,37 +372,35 @@ const intro = document.getElementById('intro');
 const startBtn = document.getElementById('startBtn');
 const loading = document.getElementById('loading');
 const hint = document.getElementById('hint');
+const resume = document.getElementById('resume');
 const locationEl = document.getElementById('location');
 const locationName = locationEl?.querySelector('.loc-name');
-const resume = document.getElementById('resume');
-const resumeBtn = document.getElementById('resumeBtn');
 
-function setPaused(value) {
-  paused = Boolean(value);
-  if (resume) resume.hidden = !paused;
-  if (paused) {
-    keys.clear();
-    player.vx = 0;
-    player.vz = 0;
-    player.touching = false;
-    player.touchX = 0;
-    player.touchY = 0;
-  }
+function setResume(visible) {
+  if (resume) resume.hidden = !visible;
 }
 
 function requestLock() {
   if (noLock) {
+    setResume(false);
     document.body.classList.add('no-lock');
     return;
   }
   if (!canvas.requestPointerLock) {
+    setResume(false);
     document.body.classList.add('no-lock');
     return;
   }
   try {
     const p = canvas.requestPointerLock();
-    if (p && typeof p.catch === 'function') p.catch(() => document.body.classList.add('no-lock'));
+    if (p && typeof p.catch === 'function') {
+      p.catch(() => {
+        setResume(false);
+        document.body.classList.add('no-lock');
+      });
+    }
   } catch {
+    setResume(false);
     document.body.classList.add('no-lock');
   }
 }
@@ -416,7 +410,6 @@ function startGame() {
   started = true;
   intro.classList.add('hidden');
   document.body.classList.add('started');
-  setPaused(false);
   if (!isTouch) requestLock();
   audio.start().catch(() => {});
   setTimeout(() => {
@@ -429,29 +422,27 @@ function startGame() {
 
 startBtn?.addEventListener('click', startGame);
 
-resume?.addEventListener('click', (e) => {
-  if (!started) return;
-  e.preventDefault();
-  setPaused(false);
-  if (!isTouch) requestLock();
+resume?.addEventListener('click', () => {
+  setResume(false);
+  requestLock();
 });
 
 canvas.addEventListener('click', () => {
-  if (!started || isTouch || paused) return;
+  if (!started || isTouch) return;
   if (document.pointerLockElement !== canvas) requestLock();
 });
 
 document.addEventListener('pointerlockchange', () => {
   const locked = document.pointerLockElement === canvas;
   if (locked) {
+    setResume(false);
     document.body.classList.add('locked');
     document.body.classList.remove('no-lock');
-    setPaused(false);
   } else if (started) {
     document.body.classList.remove('locked');
     document.body.classList.add('no-lock');
-    setPaused(!noLock && !isTouch);
-    if (!paused && hint) {
+    if (!noLock && !isTouch) setResume(true);
+    if (hint) {
       hint.style.opacity = '1';
       setTimeout(() => { hint.style.opacity = '0'; }, 4200);
     }
@@ -459,9 +450,9 @@ document.addEventListener('pointerlockchange', () => {
 });
 
 document.addEventListener('pointerlockerror', () => {
+  setResume(false);
   document.body.classList.add('no-lock');
   document.body.classList.remove('locked');
-  setPaused(false);
 });
 
 document.addEventListener('mousemove', (e) => {
@@ -631,7 +622,6 @@ animate();
 // expose a few bits for debugging / screenshot checks
 window.__poolrooms = {
   scene, camera, renderer, world, water, player, composer, bloom, grade, usePost,
-  floorAt, floorHitAt, waterDepthAt, blockedAt,
   start: startGame,
   get yaw() { return yaw; },
   get pitch() { return pitch; },
